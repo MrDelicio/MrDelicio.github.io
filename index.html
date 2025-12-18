@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+  <title>Moteur Ortho — V3.4 Mobile (joysticks + UI cachable)</title>
+  <style>
+    html, body { margin:0; padding:0; width:100%; height:100%; overflow:hidden; background:#f0f0f0; }
+    svg{ width:100%; height:100%; display:block; user-select:none; touch-action:none; background:#f0f0f0; }
+
+    /* HUD */
+    #hud {
+      position: fixed; inset: 0;
+      pointer-events: none; /* on active seulement sur les contrôles */
+      font-family: "Liberation Serif", serif;
+    }
+
+    /* Barre haut */
+    #topbar{
+      position: fixed; left: 10px; top: 10px;
+      display: flex; gap: 8px; align-items: center;
+      pointer-events: auto;
+    }
+    .btn{
+      border: 1px solid rgba(0,0,0,0.18);
+      background: rgba(255,255,255,0.92);
+      border-radius: 12px;
+      padding: 10px 12px;
+      font-size: 14px;
+      line-height: 1;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+      user-select: none;
+      touch-action: manipulation;
+    }
+    .btn:active{ transform: scale(0.98); }
+
+    /* Panneau d’info (cachable) */
+    #panel{
+      position: fixed; left: 10px; top: 56px;
+      width: min(520px, calc(100vw - 20px));
+      background: rgba(255,255,255,0.92);
+      border: 1px solid rgba(0,0,0,0.15);
+      border-radius: 14px;
+      padding: 10px 12px;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+      pointer-events: auto;
+    }
+    #panel.hidden{ display:none; }
+    #panel .row{ display:flex; gap:10px; flex-wrap: wrap; align-items:center; }
+    #panel .small{ font-size: 12px; opacity: 0.9; }
+    #panel label{ font-size: 12px; opacity: 0.9; }
+    #panel input[type="range"]{ width: 180px; }
+
+    #status{
+      margin-top: 8px;
+      font-size: 12px;
+      opacity: 0.9;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Joysticks */
+    .joy {
+      position: fixed;
+      width: 140px; height: 140px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.35);
+      border: 1px solid rgba(0,0,0,0.12);
+      box-shadow: 0 10px 26px rgba(0,0,0,0.10);
+      pointer-events: auto;
+      touch-action: none;
+      user-select: none;
+      backdrop-filter: blur(3px);
+    }
+    .joy .knob{
+      position: absolute;
+      left: 50%; top: 50%;
+      width: 56px; height: 56px;
+      margin-left: -28px; margin-top: -28px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.82);
+      border: 1px solid rgba(0,0,0,0.16);
+      box-shadow: 0 10px 18px rgba(0,0,0,0.12);
+    }
+    #joyL{ left: 14px; bottom: 14px; }
+    #joyR{ right: 14px; bottom: 14px; }
+
+    /* Petits boutons bas (roulis objet) */
+    #rollBtns{
+      position: fixed; right: 14px; bottom: 166px;
+      display:flex; gap:8px;
+      pointer-events: auto;
+    }
+    #rollBtns .btn{ padding: 10px 12px; }
+
+    /* Sur écrans très petits: joysticks plus compacts */
+    @media (max-width: 420px){
+      .joy{ width: 120px; height: 120px; }
+      .joy .knob{ width: 50px; height: 50px; margin-left:-25px; margin-top:-25px; }
+      #rollBtns{ bottom: 146px; }
+      #panel input[type="range"]{ width: 150px; }
+    }
+  </style>
+</head>
+<body>
+
+<svg id="svg" xmlns="http://www.w3.org/2000/svg" viewBox="-180 -180 360 360">
+  <!-- Cadre -->
+  <g fill="none" stroke="#444" stroke-width="0.3" vector-effect="non-scaling-stroke">
+    <rect x="-160" y="-160" width="320" height="320" />
+  </g>
+
+  <!-- Repère écran -->
+  <g fill="none" stroke="#aaaaaa" stroke-width="0.8" opacity="0.70" vector-effect="non-scaling-stroke">
+    <circle cx="0" cy="0" r="80" />
+  </g>
+
+  <!-- Sphère MONDE (repère absolu) -->
+  <g id="sphere_world" fill="none" stroke="#cfcfcf" stroke-width="0.9" opacity="0.60"
+     vector-effect="non-scaling-stroke">
+    <path id="xy_w" d="" />
+    <path id="yz_w" d="" />
+    <path id="xz_w" d="" />
+  </g>
+
+  <!-- Sphère OBJET (gyroscope : suit objRot) -->
+  <g id="sphere_obj" fill="none" stroke="#9f9f9f" stroke-width="1.05" opacity="0.95"
+     vector-effect="non-scaling-stroke">
+    <path id="xy_o" d="" />
+    <path id="yz_o" d="" />
+    <path id="xz_o" d="" />
+  </g>
+
+  <!-- Objet : traits pleins -->
+  <g id="obj" fill="none" stroke="#000" stroke-width="2.0" opacity="1"
+     vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round">
+    <path id="e12" d="" />
+    <path id="e23" d="" />
+    <path id="e31" d="" />
+    <path id="p1e1" d="" />
+    <path id="p1e2" d="" />
+    <path id="p1e3" d="" />
+    <path id="p2e1" d="" />
+    <path id="p2e2" d="" />
+    <path id="p2e3" d="" />
+    <circle id="O_dot" cx="0" cy="0" r="2.7" fill="#000" vector-effect="non-scaling-stroke" />
+  </g>
+
+  <g fill="#000" stroke="none" font-family="Liberation Serif" font-size="9">
+    <text id="tO">O</text>
+    <text id="tP1">P+</text>
+    <text id="tP2">P-</text>
+    <text id="tE1">E1</text>
+    <text id="tE2">E2</text>
+    <text id="tE3">E3</text>
+  </g>
+</svg>
+
+<div id="hud">
+  <div id="topbar">
+    <div class="btn" id="btnInfo">☰</div>
+    <div class="btn" id="btnMode">Mode : Caméra</div>
+    <div class="btn" id="btnReset">Reset</div>
+  </div>
+
+  <div id="panel">
+    <div class="small">
+      <b>Caméra</b> : joystick gauche = déplacement • joystick droite = regarder<br/>
+      <b>Objet</b> : joystick gauche = rotation (yaw/pitch) • joystick droite = pan écran<br/>
+      Roulis objet : boutons ⟲ / ⟳ (en mode Objet)
+    </div>
+
+    <div style="margin-top:8px;" class="row">
+      <label>Vitesse</label>
+      <input id="rngSpeed" type="range" min="0.3" max="3.0" step="0.05" value="1.45">
+      <label id="lblSpeed">1.45</label>
+    </div>
+
+    <div class="row">
+      <label>Sensibilité regard</label>
+      <input id="rngLook" type="range" min="0.8" max="6.0" step="0.1" value="3.2">
+      <label id="lblLook">3.2</label>
+    </div>
+
+    <div class="row">
+      <label>Sensibilité pan</label>
+      <input id="rngPan" type="range" min="0.3" max="2.0" step="0.05" value="0.65">
+      <label id="lblPan">0.65</label>
+    </div>
+
+    <div id="status"></div>
+  </div>
+
+  <div id="joyL" class="joy"><div class="knob" id="knobL"></div></div>
+  <div id="joyR" class="joy"><div class="knob" id="knobR"></div></div>
+
+  <div id="rollBtns">
+    <div class="btn" id="btnRollL">⟲</div>
+    <div class="btn" id="btnRollR">⟳</div>
+  </div>
+</div>
+
+<script>
+/* ==========================================================
+   Monde + cercles
+========================================================== */
+const SQ3 = Math.sqrt(3);
+
+const E1 = [0, 1, 0];
+const E2 = [-SQ3/2, -0.5, 0];
+const E3 = [ SQ3/2, -0.5, 0];
+const P1 = [0, 0, 1];
+const P2 = [0, 0,-1];
+
+const WORLD = {
+  O: [0,0,0],
+  points: { E1, E2, E3, P1, P2 },
+  circles: { XY: [], YZ: [], XZ: [] }
+};
+
+const NB = 220;
+for (let k=0;k<NB;k++){
+  const t = 2*Math.PI*k/NB;
+  const c = Math.cos(t), s = Math.sin(t);
+  WORLD.circles.XY.push([ c, s, 0 ]);
+  WORLD.circles.YZ.push([ 0, c, s ]);
+  WORLD.circles.XZ.push([ c, 0, s ]);
+}
+
+/* ==========================================================
+   Caméra + Objet
+========================================================== */
+const camera = {
+  pos: [0, 0.10, -3.25],
+  yaw: 0.0,
+  pitch: 0.0,
+  fov: 2.6,
+  near: 0.20,
+  far: 80.0
+};
+
+const objRot = { yaw: 0.0, pitch: 0.0, roll: 0.0 };
+const view2D = { panX: 0.0, panY: 0.0 };
+
+const SCALE = 80;
+
+/* ==========================================================
+   UI
+========================================================== */
+const status = document.getElementById("status");
+const panel  = document.getElementById("panel");
+const btnInfo= document.getElementById("btnInfo");
+const btnMode= document.getElementById("btnMode");
+const btnReset=document.getElementById("btnReset");
+
+const rngSpeed=document.getElementById("rngSpeed");
+const rngLook=document.getElementById("rngLook");
+const rngPan=document.getElementById("rngPan");
+const lblSpeed=document.getElementById("lblSpeed");
+const lblLook=document.getElementById("lblLook");
+const lblPan=document.getElementById("lblPan");
+
+function syncLabels(){
+  lblSpeed.textContent = (+rngSpeed.value).toFixed(2);
+  lblLook.textContent  = (+rngLook.value).toFixed(1);
+  lblPan.textContent   = (+rngPan.value).toFixed(2);
+}
+syncLabels();
+rngSpeed.addEventListener("input", syncLabels);
+rngLook.addEventListener("input", syncLabels);
+rngPan.addEventListener("input", syncLabels);
+
+btnInfo.addEventListener("click", ()=> panel.classList.toggle("hidden"));
+
+let mode = "camera"; // "camera" | "objet"
+function setMode(m){
+  mode = m;
+  btnMode.textContent = "Mode : " + (mode==="camera" ? "Caméra" : "Objet");
+  // boutons roulis visibles seulement en mode objet
+  document.getElementById("rollBtns").style.display = (mode==="objet") ? "flex" : "none";
+}
+btnMode.addEventListener("click", ()=> setMode(mode==="camera" ? "objet" : "camera"));
+
+btnReset.addEventListener("click", resetAll);
+
+function resetAll(){
+  camera.pos = [0, 0.10, -3.25];
+  camera.yaw = 0.0;
+  camera.pitch = 0.0;
+  objRot.yaw = objRot.pitch = objRot.roll = 0.0;
+  view2D.panX = view2D.panY = 0.0;
+  joyL.reset(); joyR.reset();
+}
+
+/* ==========================================================
+   Maths util
+========================================================== */
+function clamp(x,a,b){ return Math.max(a, Math.min(b, x)); }
+function wrapPi(a){
+  while (a >  Math.PI) a -= 2*Math.PI;
+  while (a < -Math.PI) a += 2*Math.PI;
+  return a;
+}
+
+function rotYPR(v, yaw, pitch, roll){
+  let x=v[0], y=v[1], z=v[2];
+
+  const cy=Math.cos(yaw), sy=Math.sin(yaw);
+  let x1 = x*cy + z*sy;
+  let z1 = -x*sy + z*cy;
+  let y1 = y;
+
+  const cp=Math.cos(pitch), sp=Math.sin(pitch);
+  let y2 = y1*cp - z1*sp;
+  let z2 = y1*sp + z1*cp;
+  let x2 = x1;
+
+  const cr=Math.cos(roll), sr=Math.sin(roll);
+  let x3 = x2*cr - y2*sr;
+  let y3 = x2*sr + y2*cr;
+  let z3 = z2;
+
+  return [x3,y3,z3];
+}
+function objectToWorld(pLocal){
+  return rotYPR(pLocal, objRot.yaw, objRot.pitch, objRot.roll);
+}
+
+function rotInvYawPitch(v){
+  const x=v[0], y=v[1], z=v[2];
+
+  const cy = Math.cos(-camera.yaw), sy = Math.sin(-camera.yaw);
+  const x1 = x*cy + z*sy;
+  const z1 = -x*sy + z*cy;
+
+  const cp = Math.cos(-camera.pitch), sp = Math.sin(-camera.pitch);
+  const y2 = y*cp - z1*sp;
+  const z2 = y*sp + z1*cp;
+
+  return [x1, y2, z2];
+}
+function worldToCamera(p){
+  return rotInvYawPitch([p[0]-camera.pos[0], p[1]-camera.pos[1], p[2]-camera.pos[2]]);
+}
+function projectCam(pc){
+  const z = pc[2];
+  if (z <= camera.near || z >= camera.far) return null;
+  const k = camera.fov / z;
+  return [pc[0]*k*SCALE, -pc[1]*k*SCALE, z];
+}
+function projectWorld(pw){
+  const pr = projectCam(worldToCamera(pw));
+  if (!pr) return null;
+  return [pr[0] + view2D.panX, pr[1] + view2D.panY, pr[2]];
+}
+
+function setPath(id, d){ document.getElementById(id).setAttribute("d", d); }
+
+function segmentPath(p0w, p1w, samples=36){
+  let d = "";
+  let last = null;
+
+  for (let i=0;i<=samples;i++){
+    const t = i/samples;
+    const pw = [
+      p0w[0]*(1-t) + p1w[0]*t,
+      p0w[1]*(1-t) + p1w[1]*t,
+      p0w[2]*(1-t) + p1w[2]*t
+    ];
+    const pr = projectWorld(pw);
+    if (!pr){ last=null; continue; }
+    d += (!last ? "M " : "L ") + pr[0].toFixed(3) + " " + pr[1].toFixed(3) + " ";
+    last = pr;
+  }
+  return d.trim();
+}
+
+function circlePath(pointsWorld){
+  let d = "";
+  let started=false;
+  for (let i=0;i<pointsWorld.length;i++){
+    const pr = projectWorld(pointsWorld[i]);
+    if (!pr){ started=false; continue; }
+    d += (!started ? "M " : "L ") + pr[0].toFixed(3) + " " + pr[1].toFixed(3) + " ";
+    started=true;
+  }
+  if (started) d += "Z";
+  return d.trim();
+}
+
+function setTextAt(id, pw, dx, dy){
+  const t = document.getElementById(id);
+  const pr = projectWorld(pw);
+  if (!pr){ t.setAttribute("opacity","0"); return; }
+  t.setAttribute("opacity","1");
+  t.setAttribute("x", (pr[0]+dx).toFixed(3));
+  t.setAttribute("y", (pr[1]+dy).toFixed(3));
+}
+function setDotAt(id, pw){
+  const c = document.getElementById(id);
+  const pr = projectWorld(pw);
+  if (!pr){ c.setAttribute("opacity","0"); return; }
+  c.setAttribute("opacity","1");
+  c.setAttribute("cx", pr[0].toFixed(3));
+  c.setAttribute("cy", pr[1].toFixed(3));
+}
+
+function circlesWorld(){
+  return { XY: WORLD.circles.XY, YZ: WORLD.circles.YZ, XZ: WORLD.circles.XZ };
+}
+function circlesObject(){
+  const XY = new Array(WORLD.circles.XY.length);
+  const YZ = new Array(WORLD.circles.YZ.length);
+  const XZ = new Array(WORLD.circles.XZ.length);
+  for (let i=0;i<XY.length;i++) XY[i]=objectToWorld(WORLD.circles.XY[i]);
+  for (let i=0;i<YZ.length;i++) YZ[i]=objectToWorld(WORLD.circles.YZ[i]);
+  for (let i=0;i<XZ.length;i++) XZ[i]=objectToWorld(WORLD.circles.XZ[i]);
+  return { XY, YZ, XZ };
+}
+
+/* ==========================================================
+   Rendu
+========================================================== */
+function render(){
+  const W = circlesWorld();
+  setPath("xy_w", circlePath(W.XY));
+  setPath("yz_w", circlePath(W.YZ));
+  setPath("xz_w", circlePath(W.XZ));
+
+  const G = circlesObject();
+  setPath("xy_o", circlePath(G.XY));
+  setPath("yz_o", circlePath(G.YZ));
+  setPath("xz_o", circlePath(G.XZ));
+
+  const wE1 = objectToWorld(WORLD.points.E1);
+  const wE2 = objectToWorld(WORLD.points.E2);
+  const wE3 = objectToWorld(WORLD.points.E3);
+  const wP1 = objectToWorld(WORLD.points.P1);
+  const wP2 = objectToWorld(WORLD.points.P2);
+
+  setPath("e12", segmentPath(wE1,wE2));
+  setPath("e23", segmentPath(wE2,wE3));
+  setPath("e31", segmentPath(wE3,wE1));
+
+  setPath("p1e1", segmentPath(wP1,wE1));
+  setPath("p1e2", segmentPath(wP1,wE2));
+  setPath("p1e3", segmentPath(wP1,wE3));
+
+  setPath("p2e1", segmentPath(wP2,wE1));
+  setPath("p2e2", segmentPath(wP2,wE2));
+  setPath("p2e3", segmentPath(wP2,wE3));
+
+  setDotAt("O_dot", WORLD.O);
+  setTextAt("tO",  WORLD.O, 4, -4);
+  setTextAt("tP1", wP1, 6, -6);
+  setTextAt("tP2", wP2, 6, -6);
+  setTextAt("tE1", wE1, 6,  8);
+  setTextAt("tE2", wE2, -16, -6);
+  setTextAt("tE3", wE3, 6, -6);
+
+  status.textContent =
+    `${mode==="camera" ? "MODE CAMÉRA" : "MODE OBJET"} — ` +
+    `cam=[${camera.pos.map(x=>x.toFixed(2)).join(", ")}] yaw=${camera.yaw.toFixed(2)} pitch=${camera.pitch.toFixed(2)} ` +
+    `| obj(y,p,r)=[${objRot.yaw.toFixed(2)}, ${objRot.pitch.toFixed(2)}, ${objRot.roll.toFixed(2)}] ` +
+    `| pan=[${view2D.panX.toFixed(1)}, ${view2D.panY.toFixed(1)}]`;
+}
+
+/* ==========================================================
+   Joysticks tactiles (pointer events)
+========================================================== */
+function makeJoystick(rootId, knobId){
+  const root = document.getElementById(rootId);
+  const knob = document.getElementById(knobId);
+
+  const state = {
+    active: false,
+    pid: null,
+    cx: 0, cy: 0,
+    x: 0, y: 0,     // [-1..1]
+    dead: 0.06
+  };
+
+  function setKnob(nx, ny){
+    const r = root.clientWidth * 0.34; // amplitude
+    const px = nx * r;
+    const py = ny * r;
+    knob.style.transform = `translate(${px}px, ${py}px)`;
+  }
+
+  function reset(){
+    state.active=false; state.pid=null; state.x=0; state.y=0;
+    setKnob(0,0);
+  }
+
+  root.addEventListener("pointerdown", (e)=>{
+    e.preventDefault();
+    root.setPointerCapture(e.pointerId);
+    state.active=true;
+    state.pid=e.pointerId;
+    const rect = root.getBoundingClientRect();
+    state.cx = rect.left + rect.width/2;
+    state.cy = rect.top + rect.height/2;
+    move(e);
+  });
+
+  root.addEventListener("pointermove", (e)=>{
+    if(!state.active || e.pointerId!==state.pid) return;
+    e.preventDefault();
+    move(e);
+  });
+
+  function move(e){
+    const rect = root.getBoundingClientRect();
+    const R = rect.width/2;
+    let dx = (e.clientX - state.cx) / R;
+    let dy = (e.clientY - state.cy) / R;
+
+    const m = Math.hypot(dx,dy);
+    if (m>1){ dx/=m; dy/=m; }
+
+    // deadzone
+    const mm = Math.hypot(dx,dy);
+    if (mm < state.dead){ dx=0; dy=0; }
+
+    state.x = dx;
+    state.y = dy;
+    setKnob(dx, dy);
+  }
+
+  function end(e){
+    if(!state.active || e.pointerId!==state.pid) return;
+    e.preventDefault();
+    reset();
+  }
+
+  root.addEventListener("pointerup", end);
+  root.addEventListener("pointercancel", end);
+  root.addEventListener("lostpointercapture", ()=> reset());
+
+  return { state, reset };
+}
+
+const joyL = makeJoystick("joyL","knobL");
+const joyR = makeJoystick("joyR","knobR");
+
+/* ==========================================================
+   Roulis (boutons)
+========================================================== */
+let rollHoldL=false, rollHoldR=false;
+const btnRollL=document.getElementById("btnRollL");
+const btnRollR=document.getElementById("btnRollR");
+
+function holdBtn(btn, setter){
+  btn.addEventListener("pointerdown",(e)=>{ e.preventDefault(); setter(true); });
+  btn.addEventListener("pointerup",(e)=>{ e.preventDefault(); setter(false); });
+  btn.addEventListener("pointercancel",(e)=>{ e.preventDefault(); setter(false); });
+  btn.addEventListener("lostpointercapture",()=> setter(false));
+}
+holdBtn(btnRollL,(v)=>rollHoldL=v);
+holdBtn(btnRollR,(v)=>rollHoldR=v);
+
+setMode("camera");
+
+/* ==========================================================
+   Boucle : contrôle par joysticks
+========================================================== */
+function step(dt){
+  const speed = +rngSpeed.value;
+  const lookSens = +rngLook.value;
+  const panSens  = +rngPan.value;
+
+  // Caméra: joystick gauche = déplacement ; joystick droite = regarder
+  if (mode === "camera"){
+    // look
+    const dx = joyR.state.x;
+    const dy = joyR.state.y;
+    camera.yaw   = wrapPi(camera.yaw   + dx * (lookSens*0.020) );
+    camera.pitch = clamp(camera.pitch + dy * (lookSens*0.016), -1.52, 1.52);
+
+    // move (avant = joyL.y négatif)
+    const mx = joyL.state.x;
+    const my = joyL.state.y;
+
+    const fx = Math.sin(camera.yaw);
+    const fz = Math.cos(camera.yaw);
+    const rx = Math.cos(camera.yaw);
+    const rz = -Math.sin(camera.yaw);
+
+    const v = speed * dt * 1.65;
+
+    // forward/back
+    camera.pos[0] += fx * (-my) * v;
+    camera.pos[2] += fz * (-my) * v;
+
+    // strafe
+    camera.pos[0] += rx * (mx) * v;
+    camera.pos[2] += rz * (mx) * v;
+
+    // petit “lift” : pousser joystick droit vertical fort = monter/descendre un peu
+    // (ça remplace Q/E sur mobile)
+    camera.pos[1] += (joyR.state.y) * v * 0.35;
+
+  } else {
+    // Objet: joystick gauche = rotation yaw/pitch
+    const mx = joyL.state.x;
+    const my = joyL.state.y;
+    const r = dt * 2.4;
+
+    objRot.yaw   = wrapPi(objRot.yaw   + mx * r);
+    objRot.pitch = wrapPi(objRot.pitch + my * r);
+
+    // Objet: joystick droite = pan écran
+    view2D.panX += joyR.state.x * (panSens*120) * dt;
+    view2D.panY += joyR.state.y * (panSens*120) * dt;
+
+    // roulis via boutons
+    const rr = dt * 2.6;
+    if (rollHoldL) objRot.roll = wrapPi(objRot.roll - rr);
+    if (rollHoldR) objRot.roll = wrapPi(objRot.roll + rr);
+  }
+
+  // anti-explosion (garde une distance minimale du centre)
+  const cx=camera.pos[0], cy=camera.pos[1], cz=camera.pos[2];
+  const d2 = cx*cx + cy*cy + cz*cz;
+  const minD = 0.55;
+  if (d2 < minD*minD){
+    const d = Math.sqrt(Math.max(1e-9, d2));
+    camera.pos[0] *= (minD/d);
+    camera.pos[1] *= (minD/d);
+    camera.pos[2] *= (minD/d);
+  }
+}
+
+let lastT = performance.now();
+function loop(t){
+  const dt = Math.min(0.03, (t-lastT)/1000);
+  lastT = t;
+  step(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+render();
+requestAnimationFrame(loop);
+</script>
+
+</body>
+</html>
